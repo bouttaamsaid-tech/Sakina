@@ -1,0 +1,47 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Prepare files
+        run: |
+          mkdir -p www
+          cp "$(ls sleep*.html | sort -V | tail -1)" www/index.html
+          cp *.mp3 www/ 2>/dev/null || true
+      - name: Embed font
+        run: |
+          python3 - <<'PY'
+          import re, urllib.request
+          def get(url):
+              req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Safari/537.36'})
+              return urllib.request.urlopen(req).read()
+          css = get('https://fonts.googleapis.com/css2?family=Baloo+Bhaijaan+2:wght@400;600&display=swap').decode()
+          for n, url in enumerate(sorted(set(re.findall(r'url\((https:[^)]+)\)', css)))):
+              open(f'www/font{n}.woff2', 'wb').write(get(url))
+              css = css.replace(url, f'font{n}.woff2')
+          page = open('www/index.html', encoding='utf-8').read()
+          page = re.sub(r'<link href="https://fonts\.googleapis[^>]*>', lambda m: '<style>' + css + '</style>', page)
+          open('www/index.html', 'w', encoding='utf-8').write(page)
+          PY
+      - name: Build
+        run: |
+          npm init -y
+          npm install @capacitor/core@7 @capacitor/android@7
+          npm install -D @capacitor/cli@7
+          npx cap init Sakina com.saidapp.sakina --web-dir www
+          npx cap add android
+          npx cap sync android
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sakina-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
